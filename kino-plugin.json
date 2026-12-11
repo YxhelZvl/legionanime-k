@@ -1,0 +1,40 @@
+{
+  "id": "legionanime-k",
+  "name": "LegionAnime",
+  "version": "1.0.0",
+  "apiVersion": 19,
+  "entry": "plugin.js",
+  "icon": "icon.png",
+  "description": "Anime en subtitulado, latino y castellano vía legion anime.",
+  "author": "YxhelZvl",
+  "categories": [
+    "anime"
+  ],
+  "hosts": [
+    "joe-commodity-daisy-sum.trycloudflare.com"
+  ],
+  "capabilities": [
+    "home",
+    "search",
+    "browse",
+    "episodes",
+    "resolve",
+    "screen"
+  ],
+  "settings": [],
+  "screen": {
+    "label": "LegionAnime",
+    "labelEn": "LegionAnime",
+    "icon": "movie",
+    "menuOpens": "screen",
+    "opensFrom": [
+      "menu",
+      "settings"
+    ],
+    "settingsIn": "both",
+    "settingsButton": {
+      "label": "Abrir LegionAnime",
+      "labelEn": "Open LegionAnime"
+    }
+  }
+}
