@@ -277,14 +277,52 @@ function renderHome(ctx) {
   var state = ctx.state || {}; var lang = ctx.lang || "es";
   var server = hasServer();
   if (!server) return renderSetup(ctx);
-  var children = [
-    {
-      type: "TextField", key: "q", kind: "search",
-      labelText: "Buscar anime", labelTextEn: "Search anime",
-      onSubmitted: "search",
-    },
-  ];
-  if (!state.loaded) {
+
+  var inputs = state.inputs || {};
+  var typedQuery = String(inputs.q || "").trim();
+  var query = String(state.query || "").trim();
+  var searchMode = typedQuery !== "";
+  var results = state.results || [];
+
+  var children = [];
+
+  var searchField = {
+    type: "TextField", key: "q", kind: "search", flex: 12,
+    labelText: "Buscar anime", labelTextEn: "Search anime",
+    onSubmitted: "search",
+    onChanged: "queryChanged",
+  };
+  children.push({
+    type: "Row", gap: 8, crossAxisAlignment: "end",
+    children: [
+      searchField,
+      { type: "ElevatedButton", labelText: "Buscar", labelTextEn: "Search", icon: "search", onPressed: "search" },
+    ],
+  });
+
+  if (searchMode) {
+    // Mientras hay búsqueda, no se mezcla con inicio.
+    if (state.searching) {
+      children.push(skeletonGrid());
+    } else if (!query) {
+      children.push(emptyBlock(
+        lang === "en" ? "Press Search" : "Pulsa Buscar",
+        lang === "en" ? "Press Search" : "Pulsa Buscar"
+      ));
+    } else if (query === typedQuery || !typedQuery) {
+      if (!results.length) children.push(emptyBlock("Sin resultados", "No results"));
+      else {
+        children.push({ type: "titleGrid", items: results, columns: { compact: 2, expanded: 4 } });
+        if (state.searchNext) children.push({ type: "ElevatedButton", labelText: "Cargar más", labelTextEn: "Load more", onPressed: "moreSearch" });
+      }
+    } else {
+      // Texto editado pero sin confirmar: no mostramos resultados viejos.
+      children.push(emptyBlock(
+        lang === "en" ? "Press Search" : "Pulsa Buscar",
+        lang === "en" ? "Press Search" : "Pulsa Buscar"
+      ));
+    }
+  } else if (!state.loaded) {
     children.push({ type: "Skeleton", shape: "card" });
   } else if (state.error) {
     children.push(errorBlock("No se pudo cargar", "Could not load"));
@@ -300,18 +338,7 @@ function renderHome(ctx) {
     rail("emissions", lang === "en" ? "On air" : "En emisión", mapItems(home.emissions || []));
     rail("popular", lang === "en" ? "Popular" : "Populares", mapItems(home.popular || []), "popular");
   }
-  // resultados de búsqueda en pantalla
-  if (state.query) {
-    children.push({ type: "Divider" });
-    children.push({ type: "Text", text: "Resultados: " + clip(state.query, 40), textEn: "Results: " + clip(state.query, 40), style: "h3" });
-    var results = state.results || [];
-    if (state.searching) children.push(skeletonGrid());
-    else if (!results.length) children.push(emptyBlock("Sin resultados", "No results"));
-    else {
-      children.push({ type: "titleGrid", items: results, columns: { compact: 2, expanded: 4 } });
-      if (state.searchNext) children.push({ type: "ElevatedButton", labelText: "Cargar más", labelTextEn: "Load more", onPressed: "moreSearch" });
-    }
-  }
+
   return scaffold("LegionAnime", "LegionAnime", closeLeading(), { type: "SingleChildScrollView", padding: 12, children: children }, [refreshAction(), settingsAction()]);
 }
 
@@ -486,6 +513,14 @@ export async function screenEvent(ev) {
 
     case "refresh":
       try { return { state: await loadHome() }; } catch (e) { return fail("No se pudo recargar", e); }
+
+    case "queryChanged": {
+      var current = String(ev.value == null ? (state.inputs && state.inputs.q) || "" : ev.value).trim();
+      if (current === "") {
+        return { state: { query: "", results: [], searching: false, searchNext: "", searchPage: 0 } };
+      }
+      return null;
+    }
 
     case "search": {
       var raw = ev.value != null ? ev.value : (state.inputs && state.inputs.q) || arg;

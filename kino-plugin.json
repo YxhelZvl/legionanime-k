@@ -1,7 +1,7 @@
 {
   "id": "legionanime-k",
   "name": "LegionAnime",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "apiVersion": 19,
   "entry": "plugin.js",
   "icon": "icon.png",
