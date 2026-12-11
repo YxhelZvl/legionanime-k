@@ -80,6 +80,37 @@ function mapItems(list) {
   return out;
 }
 
+var GENRES = [
+  { id: "1", title: "Acción", titleEn: "Action" },
+  { id: "12", title: "Comedia", titleEn: "Comedy" },
+  { id: "13", title: "Drama", titleEn: "Drama" },
+  { id: "21", title: "Aventura", titleEn: "Adventure" },
+  { id: "14", title: "Fantasía", titleEn: "Fantasy" },
+  { id: "8", title: "Romance", titleEn: "Romance" },
+  { id: "2", title: "Ciencia Ficción", titleEn: "Sci-Fi" },
+  { id: "10", title: "Terror / Gore", titleEn: "Horror / Gore" },
+  { id: "9", title: "Shounen", titleEn: "Shounen" },
+  { id: "28", title: "Seinen", titleEn: "Seinen" },
+  { id: "43", title: "Isekai", titleEn: "Isekai" },
+  { id: "19", title: "Sobrenatural", titleEn: "Supernatural" },
+];
+
+// Items tal como los dibuja nuestra pantalla: el toque abre la ficha propia
+// (open -> screenEvent "open" con args -> push "detail"); las filas nativas
+// de home() no llevan open y siguen abriendo la página de Kino.
+function mapItemScreen(it) {
+  var m = mapItem(it);
+  if (!m) return null;
+  m.open = { screen: { args: { animeId: String(m.id), title: m.title } } };
+  return m;
+}
+
+function mapItemsScreen(list) {
+  var out = [];
+  (list || []).forEach(function (it) { var m = mapItemScreen(it); if (m) out.push(m); });
+  return out;
+}
+
 function mapEpisode(ep) {
   var out = { number: Math.max(1, Math.min(99999, ep.number || 1)), ref: ep.ref };
   if (ep.title) out.title = clip(ep.title, 200);
@@ -90,17 +121,35 @@ function mapEpisode(ep) {
   return out;
 }
 
-function scaffold(title, titleEn, leading, body, actions) {
+function scaffold(title, titleEn, leading, body, actions, opts) {
+  opts = opts || {};
   var appBar = {
     type: "AppBar",
     title: clip(title, 120),
     titleEn: clip(titleEn || title, 120),
     mergeWithKinoBar: true,
     dense: true,
+    backgroundColor: "primary",
     leading: leading || null,
     actions: (actions || []).slice(0, 4),
   };
-  return { type: "Scaffold", appBar: appBar, body: body };
+  var out = { type: "Scaffold", appBar: appBar, body: body };
+  if (opts.bottomView) out.bottomNavigationBar = bottomNav(opts.bottomView);
+  if (opts.onBack) out.onBack = opts.onBack;
+  return out;
+}
+
+function bottomNav(view) {
+  return {
+    type: "NavigationBar",
+    value: view,
+    onChanged: "nav",
+    items: [
+      { key: "home", icon: "home", label: "Inicio", labelEn: "Home" },
+      { key: "search", icon: "search", label: "Buscar", labelEn: "Search" },
+      { key: "categories", icon: "filter_list", label: "Categorías", labelEn: "Categories" },
+    ],
+  };
 }
 
 function closeLeading() { return { type: "IconButton", icon: "close", labelText: "Cerrar", labelTextEn: "Close", onPressed: { close: true } }; }
@@ -169,7 +218,13 @@ export async function browse(ref, cursor) {
   } else if (ref === "emissions") {
     var d1 = await api("/api/home");
     return { items: mapItems((d1.emissions || []).slice(0, 24)) };
-  } else if (ref.indexOf("genre:") === 0) {
+    } else if (ref.indexOf("lang:") === 0) {
+    path = "/api/catalog?page=" + page + "&limit=24&orderBy=4&language=" + encodeURIComponent(ref.slice(5));
+  } else if (ref.indexOf("status:") === 0) {
+    path = "/api/catalog?page=" + page + "&limit=24&orderBy=4&status=" + encodeURIComponent(ref.slice(7));
+  } else if (ref.indexOf("type:") === 0) {
+    path = "/api/catalog?page=" + page + "&limit=24&orderBy=4&type=" + encodeURIComponent(ref.slice(5));
+} else if (ref.indexOf("genre:") === 0) {
     var genre = ref.slice(6);
     path = "/api/catalog?page=" + page + "&limit=24&orderBy=4&genre=" + encodeURIComponent(genre);
   } else if (ref.indexOf("orderBy:") === 0) {
@@ -185,6 +240,15 @@ export async function browse(ref, cursor) {
   var out = { items: mapItems(d.items || []) };
   if (d.next != null) out.next = String(d.next);
   return out;
+}
+
+export async function categories() {
+  var out = [{ id: "popular", title: "Populares", ref: "popular" }];
+  GENRES.forEach(function (g) { out.push({ id: "g" + g.id, title: g.title, ref: "genre:" + g.id }); });
+  out.push({ id: "latino", title: "Latino y Castellano", ref: "lang:3" });
+  out.push({ id: "subtitulado", title: "Subtitulado", ref: "lang:1" });
+  out.push({ id: "emision", title: "En emisión", ref: "status:1" });
+  return out.slice(0, 24);
 }
 
 function animeId(ref) {
@@ -273,73 +337,233 @@ export async function resolve(ref) {
 // pantalla
 // ---------------------------------------------------------------------------
 
+function homeLeading() { return { type: "IconButton", icon: "arrow_back", labelText: "Inicio", labelTextEn: "Home", onPressed: "goHome" }; }
+
+function sectionTitle(es, en) {
+  return { type: "Text", text: es, textEn: en, style: "h3", color: "primary" };
+}
+
+function genreButton(g, eventName) {
+  return {
+    type: "Button", variant: "secondary", radius: "full", key: "gbtn-" + g.id,
+    labelText: clip(g.title, 30), labelTextEn: clip(g.titleEn || g.title, 30),
+    onPressed: { event: eventName || "openGenre", arg: String(g.id) },
+  };
+}
+
+function quickGenreRow() {
+  var ids = ["1", "12", "8", "14", "43", "10"];
+  var btns = [];
+  GENRES.forEach(function (g) { if (ids.indexOf(g.id) >= 0) btns.push(genreButton(g)); });
+  btns.push({
+    type: "Button", variant: "secondary", radius: "full", key: "gbtn-all",
+    labelText: "Ver todo", labelTextEn: "See all",
+    onPressed: "openCategories",
+  });
+  return { type: "Row", wrap: true, gap: 8, children: btns };
+}
+
+function pickFeatured(home) {
+  function first(list) {
+    var arr = mapItems(list || []);
+    for (var i = 0; i < arr.length; i++) if (arr[i].poster) return arr[i];
+    return null;
+  }
+  return first(home.popular) || first(home.recents) || first(home.emissions);
+}
+
+function heroFor(featured, lang) {
+  if (!featured) return null;
+  var meta = (featured.badges && featured.badges.length ? featured.badges.join(" · ") : "") ||
+    (lang === "en" ? "Trending now" : "Popular ahora");
+  return {
+    type: "heroCard",
+    title: clip(featured.title, 120), titleEn: clip(featured.title, 120),
+    text: clip(meta, 200), textEn: clip(meta, 200),
+    image: featured.poster,
+    h: { compact: 240, expanded: 320 },
+    buttons: [
+      { type: "ElevatedButton", icon: "play", labelText: lang === "en" ? "Watch now" : "Ver ahora", labelTextEn: "Watch now", onPressed: { event: "detail", arg: String(featured.id) } },
+      { type: "Button", variant: "secondary", labelText: lang === "en" ? "Categories" : "Categorías", labelTextEn: "Categories", onPressed: "openCategories" },
+    ],
+  };
+}
+
 function renderHome(ctx) {
   var state = ctx.state || {}; var lang = ctx.lang || "es";
-  var server = hasServer();
-  if (!server) return renderSetup(ctx);
-
-  var inputs = state.inputs || {};
-  var typedQuery = String(inputs.q || "").trim();
-  var query = String(state.query || "").trim();
-  var searchMode = typedQuery !== "";
-  var results = state.results || [];
-
+  if (!hasServer()) return renderSetup(ctx);
   var children = [];
+  if (!state.loaded) {
+    children.push(skeletonRails());
+    children.push({ type: "Skeleton", shape: "card" });
+  } else if (state.error && !state.home) {
+    children.push(errorBlock("No se pudo cargar", "Could not load"));
+    children.push({ type: "ElevatedButton", icon: "refresh", labelText: "Reintentar", labelTextEn: "Retry", onPressed: "refresh" });
+  } else if (state.home) {
+    var home = state.home;
+    var hero = heroFor(pickFeatured(home), lang);
+    if (hero) children.push(hero);
+    var cols = [];
+    cols.push(sectionTitle(lang === "en" ? "Browse genres" : "Explorar géneros", lang === "en" ? "Browse genres" : "Explorar géneros"));
+    cols.push(quickGenreRow());
+    function rail(id, title, titleEn, items, ref) {
+      var mapped = mapItemsScreen(items || []).slice(0, 24);
+      if (!mapped.length) return;
+      var node = { type: "titleRail", title: title, titleEn: titleEn, items: mapped, size: "medium" };
+      if (ref) node.ref = ref;
+      cols.push(node);
+    }
+    rail("recents", "Recientes", "Recent", home.recents, "recents");
+    rail("emissions", "En emisión", "On air", home.emissions, "emissions");
+    rail("popular", "Populares", "Popular", home.popular, "popular");
+    children.push({ type: "Column", padding: 12, gap: 16, children: cols });
+  }
+  return scaffold("LegionAnime", "LegionAnime", closeLeading(),
+    { type: "SingleChildScrollView", children: children },
+    [refreshAction(), settingsAction()], { bottomView: "home" });
+}
 
-  var searchField = {
-    type: "TextField", key: "q", kind: "search", flex: 12,
-    labelText: "Buscar anime", labelTextEn: "Search anime",
-    onSubmitted: "search",
-    onChanged: "queryChanged",
-  };
-  children.push({
+function renderSearch(ctx) {
+  var state = ctx.state || {}; var lang = ctx.lang || "es";
+  var inputs = state.inputs || {};
+  var typed = String(inputs.q || "").trim();
+  var query = String(state.query || "").trim();
+  var stale = typed !== query;
+  var results = (state.results || []).slice(0, 48);
+
+  var col = [];
+  col.push({
     type: "Row", gap: 8, crossAxisAlignment: "end",
     children: [
-      searchField,
+      {
+        type: "TextField", key: "q", kind: "search", flex: 12, autofocus: true,
+        labelText: "Buscar anime", labelTextEn: "Search anime",
+        onSubmitted: "search",
+        onChanged: "queryChanged",
+      },
       { type: "ElevatedButton", labelText: "Buscar", labelTextEn: "Search", icon: "search", onPressed: "search" },
     ],
   });
 
-  if (searchMode) {
-    // Mientras hay búsqueda, no se mezcla con inicio.
-    if (state.searching) {
-      children.push(skeletonGrid());
-    } else if (!query) {
-      children.push(emptyBlock(
-        lang === "en" ? "Press Search" : "Pulsa Buscar",
-        lang === "en" ? "Press Search" : "Pulsa Buscar"
-      ));
-    } else if (query === typedQuery || !typedQuery) {
-      if (!results.length) children.push(emptyBlock("Sin resultados", "No results"));
-      else {
-        children.push({ type: "titleGrid", items: results, columns: { compact: 2, expanded: 4 } });
-        if (state.searchNext) children.push({ type: "ElevatedButton", labelText: "Cargar más", labelTextEn: "Load more", onPressed: "moreSearch" });
+  if (state.searching) {
+    col.push({ type: "Text", text: lang === "en" ? "Searching…" : "Buscando…", textEn: lang === "en" ? "Searching…" : "Buscando…", style: "caption", color: "muted" });
+    col.push(skeletonGrid());
+  } else if (stale || !query) {
+    col.push({
+      type: "Text", style: "caption", color: "muted",
+      text: lang === "en" ? "Type a title and press Search to see results here." : "Escribe un título y pulsa Buscar para ver aquí los resultados.",
+      textEn: lang === "en" ? "Type a title and press Search to see results here." : "Escribe un título y pulsa Buscar para ver aquí los resultados.",
+    });
+    col.push(sectionTitle(lang === "en" ? "Popular genres" : "Géneros populares", lang === "en" ? "Popular genres" : "Géneros populares"));
+    col.push(quickGenreRow());
+    var popular = state.home ? mapItemsScreen(state.home.popular || []).slice(0, 12) : [];
+    if (popular.length) {
+      col.push(sectionTitle(lang === "en" ? "Popular right now" : "Popular ahora", lang === "en" ? "Popular right now" : "Popular ahora"));
+      col.push({ type: "titleGrid", items: popular, columns: { compact: 2, medium: 3, expanded: 5 } });
+    }
+  } else {
+    col.push({
+      type: "Row", gap: 8, crossAxisAlignment: "center",
+      children: [
+        { type: "Text", text: (lang === "en" ? "Results for “" : "Resultados para “") + clip(query, 60) + "”", textEn: "Results for “" + clip(query, 60) + "”", style: "h3", color: "primary", flex: 12 },
+        { type: "Badge", text: String(results.length), color: "primary" },
+      ],
+    });
+    if (!results.length) col.push(emptyBlock("Sin resultados", "No results"));
+    else {
+      col.push({
+        type: "titleGrid", items: results,
+        columns: { compact: 2, medium: 3, expanded: 5 },
+        onEndReached: { event: "moreSearch" },
+        loadingMore: state.searchingMore === true,
+        done: !state.searchNext,
+      });
+      if (state.searchNext && results.length < 48) {
+        col.push({ type: "ElevatedButton", icon: "add", labelText: "Cargar más", labelTextEn: "Load more", onPressed: "moreSearch" });
       }
-    } else {
-      // Texto editado pero sin confirmar: no mostramos resultados viejos.
-      children.push(emptyBlock(
-        lang === "en" ? "Press Search" : "Pulsa Buscar",
-        lang === "en" ? "Press Search" : "Pulsa Buscar"
-      ));
     }
-  } else if (!state.loaded) {
-    children.push({ type: "Skeleton", shape: "card" });
-  } else if (state.error) {
-    children.push(errorBlock("No se pudo cargar", "Could not load"));
-  } else if (state.home) {
-    var home = state.home;
-    function rail(id, title, items, ref) {
-      if (!items || !items.length) return;
-      var node = { type: "titleRail", title: title, titleEn: title, items: items.slice(0, 24), size: "medium" };
-      if (ref) node.ref = ref;
-      children.push(node);
-    }
-    rail("recents", lang === "en" ? "Recent" : "Recientes", mapItems(home.recents || []));
-    rail("emissions", lang === "en" ? "On air" : "En emisión", mapItems(home.emissions || []));
-    rail("popular", lang === "en" ? "Popular" : "Populares", mapItems(home.popular || []), "popular");
   }
 
-  return scaffold("LegionAnime", "LegionAnime", closeLeading(), { type: "SingleChildScrollView", padding: 12, children: children }, [refreshAction(), settingsAction()]);
+  return scaffold(lang === "en" ? "Search" : "Buscar", lang === "en" ? "Search" : "Buscar", homeLeading(),
+    { type: "SingleChildScrollView", padding: 12, children: [{ type: "Column", gap: 12, children: col }] },
+    [settingsAction()], { bottomView: "search", onBack: "goHome" });
+}
+
+var LANG_OPTIONS = [
+  { value: "all", label: "Todos", labelEn: "All" },
+  { value: "1", label: "Subtitulado", labelEn: "Subtitled" },
+  { value: "3", label: "Latino y Castellano", labelEn: "Latin & Castilian Spanish" },
+  { value: "2", label: "Donghua", labelEn: "Donghua" },
+];
+var STATUS_OPTIONS = [
+  { value: "all", label: "Todos", labelEn: "All" },
+  { value: "1", label: "En emisión", labelEn: "On air" },
+  { value: "2", label: "Finalizado", labelEn: "Finished" },
+];
+var ORDER_OPTIONS = [
+  { value: "4", label: "Más visitados", labelEn: "Most visited" },
+  { value: "2", label: "Recientes", labelEn: "Recent" },
+  { value: "3", label: "A-Z", labelEn: "A-Z" },
+  { value: "6", label: "Mejor valoración", labelEn: "Top rated" },
+];
+
+function genreOptions() {
+  var out = [{ value: "all", label: "Todos", labelEn: "All" }];
+  GENRES.forEach(function (g) { out.push({ value: g.id, label: g.title, labelEn: g.titleEn }); });
+  return out;
+}
+
+function optLabel(options, value) {
+  for (var i = 0; i < options.length; i++) if (String(options[i].value) === String(value)) return options[i].label;
+  return "";
+}
+
+function catChips(key, label, labelEn, value, options, arg) {
+  return {
+    type: "Chips", key: key, labelText: label, labelTextEn: labelEn,
+    value: value || "all", options: options, arg: arg, onChanged: "catChanged",
+  };
+}
+
+function renderCategories(ctx) {
+  var state = ctx.state || {}; var lang = ctx.lang || "es";
+  var genre = state.catGenre || "all";
+  var language = state.catLang || "all";
+  var status = state.catStatus || "all";
+  var order = state.catOrder || "4";
+  var items = (state.catItems || []).slice(0, 48);
+
+  var summary = [optLabel(genreOptions(), genre), optLabel(LANG_OPTIONS, language), optLabel(STATUS_OPTIONS, status), optLabel(ORDER_OPTIONS, order)]
+    .filter(function (x) { return !!x; }).join(" · ");
+
+  var col = [];
+  col.push(sectionTitle(lang === "en" ? "Categories" : "Categorías", lang === "en" ? "Categories" : "Categorías"));
+  if (summary) col.push({ type: "Text", text: summary, style: "caption", color: "muted", maxLines: 2 });
+  col.push(catChips("catGenre", "Género", "Genre", genre, genreOptions(), "genre"));
+  col.push(catChips("catLang", "Idioma", "Language", language, LANG_OPTIONS, "lang"));
+  col.push(catChips("catStatus", "Estado", "Status", status, STATUS_OPTIONS, "status"));
+  col.push(catChips("catOrder", "Orden", "Order", order, ORDER_OPTIONS, "order"));
+  col.push({
+    type: "Row", gap: 8,
+    children: [
+      { type: "TextButton", icon: "refresh", labelText: "Restablecer filtros", labelTextEn: "Reset filters", onPressed: "categoryReset" },
+      { type: "Badge", text: String(items.length), color: "primary" },
+    ],
+  });
+  col.push({ type: "Divider" });
+  if (!state.catLoaded && !items.length) col.push(skeletonGrid());
+  else if (state.catLoading) col.push(skeletonGrid());
+  else if (!items.length) col.push(emptyBlock("Sin resultados con estos filtros", "No results with these filters"));
+  else {
+    col.push({ type: "titleGrid", items: items, columns: { compact: 2, medium: 3, expanded: 5 } });
+    if (state.catNext && items.length < 48) {
+      col.push({ type: "ElevatedButton", icon: "add", labelText: "Cargar más", labelTextEn: "Load more", onPressed: "moreCategory" });
+    }
+  }
+
+  return scaffold(lang === "en" ? "Categories" : "Categorías", lang === "en" ? "Categories" : "Categorías", homeLeading(),
+    { type: "SingleChildScrollView", padding: 12, children: [{ type: "Column", gap: 12, children: col }] },
+    [refreshAction(), settingsAction()], { bottomView: "categories", onBack: "goHome" });
 }
 
 function renderDetail(ctx) {
@@ -349,84 +573,102 @@ function renderDetail(ctx) {
   var actions = [settingsAction()];
   if (!d) {
     return scaffold(state.detailTitle || "LegionAnime", state.detailTitle || "LegionAnime", back,
-      { type: "Column", padding: 12, children: [{ type: "Skeleton", shape: "card" }, { type: "Skeleton", lines: 3 }] }, actions);
+      { type: "Column", padding: 12, gap: 12, children: [{ type: "Skeleton", shape: "card" }, { type: "Skeleton", lines: 3 }] }, actions);
   }
   var series = d.series || {};
   var currentId = state.detailId || "";
   var title = series.title || d.title || state.detailTitle || "LegionAnime";
-
-  var infoChildren = [];
-  infoChildren.push({ type: "Text", text: title, textEn: title, style: "h2" });
-  if (series.year) infoChildren.push({ type: "Text", text: String(series.year), style: "caption" });
-  if (series.genres && series.genres.length) infoChildren.push({ type: "Text", text: series.genres.join(" · "), color: "muted", maxLines: 2 });
-  if (typeof series.rating === "number" && series.rating > 0) infoChildren.push({ type: "Text", text: "★ " + series.rating.toFixed(1), color: "warning" });
-
-  var header = [];
-  var posterUrl = absUrl(series.poster);
-  if (posterUrl) header.push({ type: "Image", url: posterUrl, alt: title, aspect: "2:3", width: 120, fit: "cover" });
-  header.push({ type: "Column", flex: 12, gap: 4, children: infoChildren });
-  var headerRow = { type: "Row", gap: 12, crossAxisAlignment: "start", children: header };
+  var eps = d.episodes || [];
+  var shown = Math.min(eps.length, Math.max(1, state.epShown || 48));
 
   var items = [];
-  items.push(headerRow);
-  if (series.overview) items.push({ type: "Text", text: series.overview, style: "p", maxLines: 8 });
-  items.push({ type: "Divider" });
+  var backdropUrl = absUrl(series.backdrop) || absUrl(series.poster);
+  var heroMeta = series.overview ? clip(series.overview, 180) : (series.genres || []).join(" · ");
+  var hero = {
+    type: "heroCard",
+    title: clip(title, 120), titleEn: clip(title, 120),
+    text: clip(heroMeta, 220), textEn: clip(heroMeta, 220),
+    h: { compact: 240, expanded: 320 },
+    buttons: [],
+  };
+  if (backdropUrl) hero.image = backdropUrl;
+  if (eps.length) hero.buttons.push({
+    type: "ElevatedButton", icon: "play",
+    labelText: lang === "en" ? "Play" : "Reproducir", labelTextEn: "Play",
+    onPressed: { event: "play", arg: eps[0].ref },
+  });
+  hero.buttons.push({
+    type: "Button", variant: "secondary",
+    labelText: lang === "en" ? "Open in Kino" : "Ver en Kino", labelTextEn: "Open in Kino",
+    onPressed: { go: { title: { ref: "a:" + currentId, kind: "series", id: kid(currentId), title: title } } },
+  });
+  items.push(hero);
 
-  // variantes de idioma / versión
+  var info = [];
+  var badgeRow = [];
+  if (series.year) badgeRow.push({ type: "Badge", text: String(series.year), color: "primary" });
+  if (typeof series.rating === "number" && series.rating > 0) badgeRow.push({ type: "Badge", text: "★ " + series.rating.toFixed(1), color: "warning" });
+  if (d.anime && d.anime.status) badgeRow.push({ type: "Badge", text: clip(String(d.anime.status), 20), color: "primary" });
+  if (d.anime && d.anime.type) badgeRow.push({ type: "Badge", text: clip(String(d.anime.type), 20) });
+  if (badgeRow.length) info.push({ type: "Row", wrap: true, gap: 8, children: badgeRow });
+  if (series.genres && series.genres.length) info.push({ type: "Text", text: series.genres.join(" · "), color: "primary", maxLines: 2 });
+  if (series.overview) info.push({ type: "Text", text: series.overview, style: "p" });
+  if (info.length) items.push({ type: "Card", radius: "large", children: [{ type: "Column", padding: 12, gap: 8, children: info }] });
+
   if (d.seasons && d.seasons.length > 1) {
     var chips = d.seasons.map(function (s) {
       var id = s.id || String(s.ref || "").replace(/^a:/, "");
       return {
-        type: "Button", variant: (s.current || id === currentId) ? "primary" : "secondary",
+        type: "Button", variant: (s.current || id === currentId) ? "primary" : "secondary", radius: "full",
         labelText: clip(s.title || s.id, 30), labelTextEn: clip(s.title || s.id, 30),
         onPressed: { event: "variant", arg: id }, key: "var-" + id,
       };
     });
     items.push({ type: "Column", gap: 8, children: [
-      { type: "Text", text: lang === "en" ? "Language / version" : "Idioma / versión", style: "h3" },
+      sectionTitle(lang === "en" ? "Language / version" : "Idioma / versión", lang === "en" ? "Language / version" : "Idioma / versión"),
       { type: "Row", wrap: true, gap: 8, children: chips },
     ] });
-    items.push({ type: "Divider" });
   }
 
-  // acciones
-  var eps = d.episodes || [];
-  var actionsRow = [];
-  if (eps.length) {
-    actionsRow.push({
-      type: "ElevatedButton", labelText: lang === "en" ? "Play" : "Reproducir", labelTextEn: "Play", icon: "play",
-      onPressed: { event: "play", arg: eps[0].ref },
-    });
-    actionsRow.push({
-      type: "Button", variant: "secondary", labelText: lang === "en" ? "Open in Kino" : "Ver en Kino", labelTextEn: "Open in Kino",
-      onPressed: { go: { title: { ref: "a:" + currentId, kind: "series", id: kid(currentId), title: title } } },
-    });
-  }
-  if (actionsRow.length) { items.push({ type: "Row", wrap: true, gap: 8, children: actionsRow }); items.push({ type: "Divider" }); }
-
-  // capítulos
-  items.push({ type: "Text", text: lang === "en" ? "Episodes" : "Capítulos", textEn: "Episodes", style: "h3" });
+  items.push({
+    type: "Row", gap: 8, crossAxisAlignment: "center",
+    children: [
+      { type: "Text", text: lang === "en" ? "Episodes" : "Capítulos", textEn: "Episodes", style: "h3", color: "primary", flex: 12 },
+      { type: "Badge", text: String(eps.length), color: "primary" },
+    ],
+  });
   if (!eps.length) items.push(emptyBlock("Sin capítulos", "No episodes"));
-  eps.slice(0, 500).forEach(function (ep) {
+  eps.slice(0, shown).forEach(function (ep) {
     var n = ep.number || 1;
     var epTitle = ep.title ? n + ". " + ep.title : (lang === "en" ? "Episode " : "Episodio ") + n;
-    var subtitle = ep.airDate || undefined;
     var key = "ep-" + String(ep.ref || n).replace(/[^A-Za-z0-9_-]/g, "-");
+    var leading = n <= 999
+      ? { type: "CircleAvatar", text: String(n), backgroundColor: "primary", labelText: epTitle }
+      : { type: "CircleAvatar", icon: "play", backgroundColor: "primary", labelText: epTitle };
     items.push({
-      type: "ListTile", key: key, dense: true,
-      title: clip(epTitle, 200), subtitle: subtitle,
-      leading: { type: "Icon", name: "play" },
+      type: "ListTile", key: key,
+      title: clip(epTitle, 200), subtitle: ep.airDate || undefined,
+      leading: leading,
+      trailing: { type: "Icon", name: "play", color: "primary" },
       onTap: { event: "play", arg: ep.ref },
     });
   });
+  if (eps.length > shown) {
+    items.push({
+      type: "ElevatedButton", icon: "add",
+      labelText: (lang === "en" ? "Show more episodes" : "Mostrar más capítulos") + " (" + shown + "/" + eps.length + ")",
+      labelTextEn: "Show more episodes (" + shown + "/" + eps.length + ")",
+      onPressed: "moreEpisodes",
+    });
+  }
 
-  return scaffold(title, title, back, { type: "ListView", padding: 12, gap: 8, items: items }, actions);
+  return scaffold(title, title, back, { type: "ListView", padding: 12, gap: 12, items: items }, actions);
 }
 
 function renderSetup(ctx) {
   var lang = (ctx && ctx.lang) || "es";
   var children = [
-    { type: "Text", text: "LegionAnime", style: "h2" },
+    { type: "Text", text: "LegionAnime", style: "h2", color: "primary" },
     {
       type: "Text",
       text: lang === "en"
@@ -445,7 +687,9 @@ export async function screen(ctx) {
   if (!hasServer()) return renderSetup(ctx || {});
   if (route.name === "setup") return renderSetup(ctx || {});
   if (route.name === "detail") return renderDetail({ ...ctx, state: state, route: route });
-  // buscar en pantalla principal
+  var view = state.view || "home";
+  if (view === "search") return renderSearch(ctx || {});
+  if (view === "categories") return renderCategories(ctx || {});
   return renderHome(ctx || {});
 }
 
@@ -456,25 +700,68 @@ async function loadHome() {
 
 async function loadDetail(id, title) {
   var d = await api("/api/anime/" + encodeURIComponent(id));
-  return { detail: d, detailId: id, detailTitle: title || (d.series && d.series.title) || "", loaded: true, error: "" };
+  return { detail: d, detailId: id, epShown: 48, detailTitle: title || (d.series && d.series.title) || "", loaded: true, error: "" };
 }
 
-async function searchNow(q, append, state) {
+async function searchNow(q, append, st) {
   var d = await api("/api/search?q=" + encodeURIComponent(q) + "&page=0&limit=24");
-  var results = mapItems(d.items || []);
-  if (append && state.results) results = state.results.concat(results);
+  var results = mapItemsScreen(d.items || []);
+  if (append && st.results) results = st.results.concat(results);
   return {
     query: q,
-    results: results,
+    results: results.slice(0, 48),
     searching: false,
+    searchStale: false,
     searchNext: d.next != null ? String(d.next) : "",
     searchPage: 0,
   };
 }
 
+function catDefaults() { return { genre: "all", lang: "all", status: "all", order: "4" }; }
+
+function catParamsFromState(state, override) {
+  var p = {
+    genre: (state && state.catGenre) || "all",
+    lang: (state && state.catLang) || "all",
+    status: (state && state.catStatus) || "all",
+    order: (state && state.catOrder) || "4",
+  };
+  if (override) for (var k in override) if (override[k] != null) p[k] = String(override[k]);
+  return p;
+}
+
+function catalogPath(params, page) {
+  function v(x) { return (!x || x === "all") ? "" : String(x); }
+  return "/api/catalog?page=" + page + "&limit=24" +
+    "&genre=" + encodeURIComponent(v(params.genre)) +
+    "&language=" + encodeURIComponent(v(params.lang)) +
+    "&status=" + encodeURIComponent(v(params.status)) +
+    "&orderBy=" + encodeURIComponent(v(params.order) || "4");
+}
+
+async function loadCatalog(params, page, st) {
+  var d = await api(catalogPath(params, page));
+  var items = mapItemsScreen(d.items || []);
+  var out = page > 0 && st.catItems ? st.catItems.concat(items) : items;
+  return {
+    view: "categories",
+    catItems: out.slice(0, 48),
+    catNext: d.next != null ? String(d.next) : "",
+    catPage: page,
+    catGenre: params.genre || "all",
+    catLang: params.lang || "all",
+    catStatus: params.status || "all",
+    catOrder: params.order || "4",
+    catLoaded: true,
+    catLoading: false,
+    loaded: true,
+    error: "",
+  };
+}
+
 function fail(toastMsg, err) {
   var msg = clip(toastMsg + (err ? ": " + String((err && err.message) || err) : ""), 300);
-  return { toast: msg, state: { error: true, loaded: true, searching: false } };
+  return { toast: msg, state: { error: true, loaded: true, searching: false, catLoading: false } };
 }
 
 export async function screenEvent(ev) {
@@ -484,18 +771,34 @@ export async function screenEvent(ev) {
   var lang = ev.lang || "es";
   var arg = ev.arg == null ? "" : String(ev.arg);
 
-  // reservado
   if (name === "open") {
     if (!hasServer()) return { state: { loaded: true } };
     try {
       if (route.name === "detail") {
-        var id = route.params && (route.params.id || route.params.anime_id || route.params.ref);
-        if (id) id = animeId(String(id));
-        if (id) return { state: await loadDetail(String(id), route.params && route.params.title) };
-        // sin id, al inicio
+        var id0 = route.params && (route.params.id || route.params.anime_id || route.params.ref);
+        if (id0) id0 = animeId(String(id0));
+        if (id0) return { state: await loadDetail(String(id0), route.params && route.params.title) };
         return { state: await loadHome(), route: { pop: true } };
       }
       if (route.name === "setup") return { state: { loaded: true } };
+      if (route.name === "categories") {
+        return { state: await loadCatalog(catDefaults(), 0, state) };
+      }
+      var args = route.args || {};
+      if (args.animeId || args.id) {
+        var hid = animeId(String(args.animeId || args.id));
+        var hs = {};
+        try { hs = await loadHome(); } catch (e1) { hs = {}; }
+        try {
+          var ds = await loadDetail(hid, args.title || "");
+          var merged = {};
+          for (var k1 in hs) merged[k1] = hs[k1];
+          for (var k2 in ds) merged[k2] = ds[k2];
+          return { state: merged, route: { push: "detail", params: { id: hid } } };
+        } catch (e2) {
+          return { state: hs.loaded ? hs : { loaded: true, error: true }, toast: clip(String((e2 && e2.message) || e2), 300) };
+        }
+      }
       return { state: await loadHome() };
     } catch (e) { return { state: { loaded: true, error: true }, toast: clip(String((e && e.message) || e), 300) }; }
   }
@@ -504,6 +807,7 @@ export async function screenEvent(ev) {
 
   switch (name) {
     case "back": return { route: { pop: true } };
+    case "goHome": return { state: { view: "home" } };
 
     case "setup": return { route: { push: "setup", params: {} } };
 
@@ -511,34 +815,89 @@ export async function screenEvent(ev) {
       try { return { route: { pop: true }, state: await loadHome(), toast: lang === "en" ? "Server saved" : "Servidor guardado" }; }
       catch (e) { return { route: { pop: true }, toast: lang === "en" ? "Server saved" : "Servidor guardado" }; }
 
-    case "refresh":
-      try { return { state: await loadHome() }; } catch (e) { return fail("No se pudo recargar", e); }
+    case "nav": {
+      var v = String(ev.value == null ? arg : ev.value) || "home";
+      if (v === "categories" && !(state.catItems && state.catItems.length)) {
+        try { return { state: await loadCatalog(catParamsFromState(state), 0, state) }; }
+        catch (e) { return fail("No se pudieron cargar las categorías", e); }
+      }
+      return { state: { view: v } };
+    }
+
+    case "openCategories": {
+      if (state.catItems && state.catItems.length) return { state: { view: "categories" } };
+      try { return { state: await loadCatalog(catDefaults(), 0, state) }; }
+      catch (e) { return fail("No se pudieron cargar las categorías", e); }
+    }
+
+    case "openGenre": {
+      var gp = catDefaults(); gp.genre = arg || "all";
+      try { return { state: await loadCatalog(gp, 0, state) }; }
+      catch (e) { return fail("No se pudo cargar el género", e); }
+    }
+
+    case "catChanged": {
+      var field = arg || "genre";
+      var override = {}; override[field] = ev.value == null ? "" : String(ev.value);
+      var params = catParamsFromState(state, override);
+      try { return { state: await loadCatalog(params, 0, state) }; }
+      catch (e) { return fail("No se pudieron cargar las categorías", e); }
+    }
+
+    case "categoryReset": {
+      try { return { state: await loadCatalog(catDefaults(), 0, state) }; }
+      catch (e) { return fail("No se pudieron restablecer los filtros", e); }
+    }
+
+    case "moreCategory": {
+      if (!state.catNext || (state.catItems || []).length >= 48) return null;
+      try { return { state: await loadCatalog(catParamsFromState(state), (state.catPage || 0) + 1, state) }; }
+      catch (e) { return fail("No se pudo cargar más", e); }
+    }
+
+    case "refresh": {
+      try {
+        if (route.name === "categories" || state.view === "categories") {
+          return { state: await loadCatalog(catParamsFromState(state), 0, state) };
+        }
+        if (state.view === "search" && state.query) {
+          return { state: await searchNow(String(state.query), false, state) };
+        }
+        return { state: await loadHome() };
+      } catch (e) { return fail("No se pudo recargar", e); }
+    }
 
     case "queryChanged": {
       var current = String(ev.value == null ? (state.inputs && state.inputs.q) || "" : ev.value).trim();
       if (current === "") {
-        return { state: { query: "", results: [], searching: false, searchNext: "", searchPage: 0 } };
+        return { state: { query: "", results: [], searching: false, searchStale: false, searchNext: "", searchPage: 0 } };
       }
+      if (current !== String(state.query || "")) return { state: { searchStale: true } };
       return null;
     }
 
     case "search": {
       var raw = ev.value != null ? ev.value : (state.inputs && state.inputs.q) || arg;
       var q = String(raw || "").trim();
-      if (!q) return { state: { query: "", results: [], searching: false, searchNext: "" } };
+      if (!q) return { state: { query: "", results: [], searching: false, searchStale: false, searchNext: "" } };
       try { return { state: await searchNow(q, false, state) }; }
-      catch (e) { return { state: { query: q, results: [], searching: false }, toast: clip(String((e && e.message) || e), 300) }; }
+      catch (e) { return { state: { query: q, results: [], searching: false, searchStale: false }, toast: clip(String((e && e.message) || e), 300) }; }
     }
 
     case "moreSearch": {
       var q2 = state.query || "";
-      if (!q2) return null;
+      if (!q2 || (state.results || []).length >= 48) return null;
       var page = (state.searchPage || 0) + 1;
       try {
         var d = await api("/api/search?q=" + encodeURIComponent(q2) + "&page=" + page * 24 + "&limit=24");
-        var more = mapItems(d.items || []);
-        return { state: { results: (state.results || []).concat(more), searchPage: page, searchNext: d.next != null ? String(d.next) : "" } };
+        var more = mapItemsScreen(d.items || []);
+        var all = (state.results || []).concat(more).slice(0, 48);
+        return { state: { results: all, searchNext: d.next != null ? String(d.next) : "", searchPage: page, searchingMore: false } };
       } catch (e) { return fail("No se pudo cargar más", e); }
+    }
+
+    case "moreEpisodes": {
+      return { state: { epShown: (state.epShown || 48) + 48 } };
     }
 
     case "openItem":
@@ -561,8 +920,7 @@ export async function screenEvent(ev) {
     case "play": {
       var epRef = arg;
       if (!epRef) return null;
-      // Kino sintético tipo película para un capítulo
-      var seriesTitle = (state.detail && state.detail.title) || state.detailTitle || "LegionAnime";
+      var seriesTitle = state.detailTitle || (state.detail && state.detail.series && state.detail.series.title) || "LegionAnime";
       var epNumber = 1;
       var epTitle = "";
       var eps = (state.detail && state.detail.episodes) || [];
