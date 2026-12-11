@@ -22,12 +22,12 @@ function hasServer() { return base() !== ""; }
 
 function apiPath(p) { return base() + p; }
 
-async function api(path) {
+async function api(path, timeoutMsOpt) {
   var server = base();
   if (!server) throw kino.error("unavailable", "falta URL_BASE");
   var r;
   try {
-    r = await kino.fetch(server + path, { timeoutMs: 25000 });
+    r = await kino.fetch(server + path, { timeoutMs: timeoutMsOpt || 25000 });
   } catch (e) {
     throw kino.error("unavailable", String((e && e.message) || e));
   }
@@ -99,10 +99,9 @@ var GENRES = [
 // (open -> screenEvent "open" con args -> push "detail"); las filas nativas
 // de home() no llevan open y siguen abriendo la página de Kino.
 function mapItemScreen(it) {
-  var m = mapItem(it);
-  if (!m) return null;
-  m.open = { screen: { args: { animeId: String(m.id), title: m.title } } };
-  return m;
+  // Sin `open`: el toque en una tarjeta abre la pagina del titulo en Kino
+  // (episodios/search/resolve nativos), no una ficha propia.
+  return mapItem(it);
 }
 
 function mapItemsScreen(list) {
@@ -136,6 +135,7 @@ function scaffold(title, titleEn, leading, body, actions, opts) {
   var out = { type: "Scaffold", appBar: appBar, body: body };
   if (opts.bottomView) out.bottomNavigationBar = bottomNav(opts.bottomView);
   if (opts.onBack) out.onBack = opts.onBack;
+  if (opts.every) out.every = opts.every;
   return out;
 }
 
@@ -383,8 +383,7 @@ function heroFor(featured, lang) {
     image: featured.poster,
     h: { compact: 240, expanded: 320 },
     buttons: [
-      { type: "ElevatedButton", icon: "play", labelText: lang === "en" ? "Watch now" : "Ver ahora", labelTextEn: "Watch now", onPressed: { event: "detail", arg: String(featured.id) } },
-      { type: "Button", variant: "secondary", labelText: lang === "en" ? "Categories" : "Categorías", labelTextEn: "Categories", onPressed: "openCategories" },
+      { type: "ElevatedButton", icon: "play", labelText: lang === "en" ? "Watch now" : "Ver ahora", labelTextEn: "Watch now", onPressed: { go: { title: { ref: featured.ref, kind: "series", id: featured.id, title: featured.title } } } },
     ],
   };
 }
@@ -404,8 +403,6 @@ function renderHome(ctx) {
     var hero = heroFor(pickFeatured(home), lang);
     if (hero) children.push(hero);
     var cols = [];
-    cols.push(sectionTitle(lang === "en" ? "Browse genres" : "Explorar géneros", lang === "en" ? "Browse genres" : "Explorar géneros"));
-    cols.push(quickGenreRow());
     function rail(id, title, titleEn, items, ref) {
       var mapped = mapItemsScreen(items || []).slice(0, 24);
       if (!mapped.length) return;
@@ -423,6 +420,12 @@ function renderHome(ctx) {
     [refreshAction(), settingsAction()], { bottomView: "home" });
 }
 
+function searchScaffoldOpts(state) {
+  var opts = { bottomView: "search", onBack: "goHome" };
+  if (state && state.searching) opts.every = [{ ms: 1000, event: "searchTick" }];
+  return opts;
+}
+
 function renderSearch(ctx) {
   var state = ctx.state || {}; var lang = ctx.lang || "es";
   var inputs = state.inputs || {};
@@ -438,15 +441,25 @@ function renderSearch(ctx) {
       {
         type: "TextField", key: "q", kind: "search", flex: 12, autofocus: true,
         labelText: "Buscar anime", labelTextEn: "Search anime",
-        onSubmitted: "search",
+        onSubmitted: { event: "search", timeoutMs: 28000 },
         onChanged: "queryChanged",
       },
-      { type: "ElevatedButton", labelText: "Buscar", labelTextEn: "Search", icon: "search", onPressed: "search" },
+      { type: "ElevatedButton", labelText: "Buscar", labelTextEn: "Search", icon: "search", onPressed: { event: "search", timeoutMs: 28000 } },
     ],
   });
 
   if (state.searching) {
-    col.push({ type: "Text", text: lang === "en" ? "Searching…" : "Buscando…", textEn: lang === "en" ? "Searching…" : "Buscando…", style: "caption", color: "muted" });
+    col.push({
+      type: "Column", gap: 12, crossAxisAlignment: "center", padding: { y: 24 },
+      children: [
+        {
+          type: "CircularProgressIndicator",
+          text: lang === "en" ? "Searching…" : "Buscando…",
+          textEn: lang === "en" ? "Searching…" : "Buscando…",
+        },
+        { type: "Text", text: "“" + clip(state.pendingQuery || query, 60) + "”", style: "caption", color: "muted" },
+      ],
+    });
     col.push(skeletonGrid());
   } else if (stale || !query) {
     col.push({
@@ -479,14 +492,14 @@ function renderSearch(ctx) {
         done: !state.searchNext,
       });
       if (state.searchNext && results.length < 48) {
-        col.push({ type: "ElevatedButton", icon: "add", labelText: "Cargar más", labelTextEn: "Load more", onPressed: "moreSearch" });
+        col.push({ type: "ElevatedButton", icon: "add", labelText: "Cargar más", labelTextEn: "Load more", onPressed: { event: "moreSearch", timeoutMs: 28000 } });
       }
     }
   }
 
   return scaffold(lang === "en" ? "Search" : "Buscar", lang === "en" ? "Search" : "Buscar", homeLeading(),
-    { type: "SingleChildScrollView", padding: 12, children: [{ type: "Column", gap: 12, children: col }] },
-    [settingsAction()], { bottomView: "search", onBack: "goHome" });
+    { type: "SingleChildScrollView", key: "searchscroll-" + (state.searchSession || 0), padding: 12, children: [{ type: "Column", gap: 12, children: col }] },
+    [settingsAction()], searchScaffoldOpts(state));
 }
 
 var LANG_OPTIONS = [
@@ -566,105 +579,6 @@ function renderCategories(ctx) {
     [refreshAction(), settingsAction()], { bottomView: "categories", onBack: "goHome" });
 }
 
-function renderDetail(ctx) {
-  var state = ctx.state || {}; var lang = ctx.lang || "es";
-  var d = state.detail;
-  var back = backLeading();
-  var actions = [settingsAction()];
-  if (!d) {
-    return scaffold(state.detailTitle || "LegionAnime", state.detailTitle || "LegionAnime", back,
-      { type: "Column", padding: 12, gap: 12, children: [{ type: "Skeleton", shape: "card" }, { type: "Skeleton", lines: 3 }] }, actions);
-  }
-  var series = d.series || {};
-  var currentId = state.detailId || "";
-  var title = series.title || d.title || state.detailTitle || "LegionAnime";
-  var eps = d.episodes || [];
-  var shown = Math.min(eps.length, Math.max(1, state.epShown || 48));
-
-  var items = [];
-  var backdropUrl = absUrl(series.backdrop) || absUrl(series.poster);
-  var heroMeta = series.overview ? clip(series.overview, 180) : (series.genres || []).join(" · ");
-  var hero = {
-    type: "heroCard",
-    title: clip(title, 120), titleEn: clip(title, 120),
-    text: clip(heroMeta, 220), textEn: clip(heroMeta, 220),
-    h: { compact: 240, expanded: 320 },
-    buttons: [],
-  };
-  if (backdropUrl) hero.image = backdropUrl;
-  if (eps.length) hero.buttons.push({
-    type: "ElevatedButton", icon: "play",
-    labelText: lang === "en" ? "Play" : "Reproducir", labelTextEn: "Play",
-    onPressed: { event: "play", arg: eps[0].ref },
-  });
-  hero.buttons.push({
-    type: "Button", variant: "secondary",
-    labelText: lang === "en" ? "Open in Kino" : "Ver en Kino", labelTextEn: "Open in Kino",
-    onPressed: { go: { title: { ref: "a:" + currentId, kind: "series", id: kid(currentId), title: title } } },
-  });
-  items.push(hero);
-
-  var info = [];
-  var badgeRow = [];
-  if (series.year) badgeRow.push({ type: "Badge", text: String(series.year), color: "primary" });
-  if (typeof series.rating === "number" && series.rating > 0) badgeRow.push({ type: "Badge", text: "★ " + series.rating.toFixed(1), color: "warning" });
-  if (d.anime && d.anime.status) badgeRow.push({ type: "Badge", text: clip(String(d.anime.status), 20), color: "primary" });
-  if (d.anime && d.anime.type) badgeRow.push({ type: "Badge", text: clip(String(d.anime.type), 20) });
-  if (badgeRow.length) info.push({ type: "Row", wrap: true, gap: 8, children: badgeRow });
-  if (series.genres && series.genres.length) info.push({ type: "Text", text: series.genres.join(" · "), color: "primary", maxLines: 2 });
-  if (series.overview) info.push({ type: "Text", text: series.overview, style: "p" });
-  if (info.length) items.push({ type: "Card", radius: "large", children: [{ type: "Column", padding: 12, gap: 8, children: info }] });
-
-  if (d.seasons && d.seasons.length > 1) {
-    var chips = d.seasons.map(function (s) {
-      var id = s.id || String(s.ref || "").replace(/^a:/, "");
-      return {
-        type: "Button", variant: (s.current || id === currentId) ? "primary" : "secondary", radius: "full",
-        labelText: clip(s.title || s.id, 30), labelTextEn: clip(s.title || s.id, 30),
-        onPressed: { event: "variant", arg: id }, key: "var-" + id,
-      };
-    });
-    items.push({ type: "Column", gap: 8, children: [
-      sectionTitle(lang === "en" ? "Language / version" : "Idioma / versión", lang === "en" ? "Language / version" : "Idioma / versión"),
-      { type: "Row", wrap: true, gap: 8, children: chips },
-    ] });
-  }
-
-  items.push({
-    type: "Row", gap: 8, crossAxisAlignment: "center",
-    children: [
-      { type: "Text", text: lang === "en" ? "Episodes" : "Capítulos", textEn: "Episodes", style: "h3", color: "primary", flex: 12 },
-      { type: "Badge", text: String(eps.length), color: "primary" },
-    ],
-  });
-  if (!eps.length) items.push(emptyBlock("Sin capítulos", "No episodes"));
-  eps.slice(0, shown).forEach(function (ep) {
-    var n = ep.number || 1;
-    var epTitle = ep.title ? n + ". " + ep.title : (lang === "en" ? "Episode " : "Episodio ") + n;
-    var key = "ep-" + String(ep.ref || n).replace(/[^A-Za-z0-9_-]/g, "-");
-    var leading = n <= 999
-      ? { type: "CircleAvatar", text: String(n), backgroundColor: "primary", labelText: epTitle }
-      : { type: "CircleAvatar", icon: "play", backgroundColor: "primary", labelText: epTitle };
-    items.push({
-      type: "ListTile", key: key,
-      title: clip(epTitle, 200), subtitle: ep.airDate || undefined,
-      leading: leading,
-      trailing: { type: "Icon", name: "play", color: "primary" },
-      onTap: { event: "play", arg: ep.ref },
-    });
-  });
-  if (eps.length > shown) {
-    items.push({
-      type: "ElevatedButton", icon: "add",
-      labelText: (lang === "en" ? "Show more episodes" : "Mostrar más capítulos") + " (" + shown + "/" + eps.length + ")",
-      labelTextEn: "Show more episodes (" + shown + "/" + eps.length + ")",
-      onPressed: "moreEpisodes",
-    });
-  }
-
-  return scaffold(title, title, back, { type: "ListView", padding: 12, gap: 12, items: items }, actions);
-}
-
 function renderSetup(ctx) {
   var lang = (ctx && ctx.lang) || "es";
   var children = [
@@ -686,7 +600,7 @@ export async function screen(ctx) {
   var state = (ctx && ctx.state) || {};
   if (!hasServer()) return renderSetup(ctx || {});
   if (route.name === "setup") return renderSetup(ctx || {});
-  if (route.name === "detail") return renderDetail({ ...ctx, state: state, route: route });
+  if (route.name === "detail") return renderHome(ctx || {});
   var view = state.view || "home";
   if (view === "search") return renderSearch(ctx || {});
   if (view === "categories") return renderCategories(ctx || {});
@@ -698,13 +612,8 @@ async function loadHome() {
   return { home: d, loaded: true, error: "" };
 }
 
-async function loadDetail(id, title) {
-  var d = await api("/api/anime/" + encodeURIComponent(id));
-  return { detail: d, detailId: id, epShown: 48, detailTitle: title || (d.series && d.series.title) || "", loaded: true, error: "" };
-}
-
-async function searchNow(q, append, st) {
-  var d = await api("/api/search?q=" + encodeURIComponent(q) + "&page=0&limit=24");
+async function searchNow(q, append, st, timeoutMsOpt) {
+  var d = await api("/api/search?q=" + encodeURIComponent(q) + "&page=0&limit=24", timeoutMsOpt);
   var results = mapItemsScreen(d.items || []);
   if (append && st.results) results = st.results.concat(results);
   return {
@@ -774,30 +683,9 @@ export async function screenEvent(ev) {
   if (name === "open") {
     if (!hasServer()) return { state: { loaded: true } };
     try {
-      if (route.name === "detail") {
-        var id0 = route.params && (route.params.id || route.params.anime_id || route.params.ref);
-        if (id0) id0 = animeId(String(id0));
-        if (id0) return { state: await loadDetail(String(id0), route.params && route.params.title) };
-        return { state: await loadHome(), route: { pop: true } };
-      }
       if (route.name === "setup") return { state: { loaded: true } };
       if (route.name === "categories") {
         return { state: await loadCatalog(catDefaults(), 0, state) };
-      }
-      var args = route.args || {};
-      if (args.animeId || args.id) {
-        var hid = animeId(String(args.animeId || args.id));
-        var hs = {};
-        try { hs = await loadHome(); } catch (e1) { hs = {}; }
-        try {
-          var ds = await loadDetail(hid, args.title || "");
-          var merged = {};
-          for (var k1 in hs) merged[k1] = hs[k1];
-          for (var k2 in ds) merged[k2] = ds[k2];
-          return { state: merged, route: { push: "detail", params: { id: hid } } };
-        } catch (e2) {
-          return { state: hs.loaded ? hs : { loaded: true, error: true }, toast: clip(String((e2 && e2.message) || e2), 300) };
-        }
       }
       return { state: await loadHome() };
     } catch (e) { return { state: { loaded: true, error: true }, toast: clip(String((e && e.message) || e), 300) }; }
@@ -817,6 +705,9 @@ export async function screenEvent(ev) {
 
     case "nav": {
       var v = String(ev.value == null ? arg : ev.value) || "home";
+      if (v === "search") {
+        return { state: { view: "search", searchSession: (state.searchSession || 0) + 1 }, focus: "q" };
+      }
       if (v === "categories" && !(state.catItems && state.catItems.length)) {
         try { return { state: await loadCatalog(catParamsFromState(state), 0, state) }; }
         catch (e) { return fail("No se pudieron cargar las categorías", e); }
@@ -870,18 +761,36 @@ export async function screenEvent(ev) {
     case "queryChanged": {
       var current = String(ev.value == null ? (state.inputs && state.inputs.q) || "" : ev.value).trim();
       if (current === "") {
-        return { state: { query: "", results: [], searching: false, searchStale: false, searchNext: "", searchPage: 0 } };
+        return { state: { query: "", results: [], searching: false, pendingQuery: null, searchStale: false, searchNext: "", searchPage: 0 } };
       }
-      if (current !== String(state.query || "")) return { state: { searchStale: true } };
+      if (current !== String(state.query || "")) {
+        return { state: { searchStale: true, searching: false, pendingQuery: null } };
+      }
       return null;
     }
 
     case "search": {
       var raw = ev.value != null ? ev.value : (state.inputs && state.inputs.q) || arg;
       var q = String(raw || "").trim();
-      if (!q) return { state: { query: "", results: [], searching: false, searchStale: false, searchNext: "" } };
-      try { return { state: await searchNow(q, false, state) }; }
-      catch (e) { return { state: { query: q, results: [], searching: false, searchStale: false }, toast: clip(String((e && e.message) || e), 300) }; }
+      if (!q) return { state: { query: "", results: [], searching: false, pendingQuery: null, searchStale: false, searchNext: "" } };
+      // Paso 1 (instantaneo): el spinner circular se dibuja ya; el tick
+      // de 1 s de la pantalla ejecuta la busqueda en el paso 2.
+      return { state: { searching: true, pendingQuery: q, query: "", results: [], searchNext: "", searchPage: 0, searchStale: false, searchingMore: false } };
+    }
+
+    case "searchTick": {
+      var pq = String(state.pendingQuery || "").trim();
+      if (!pq) return null;
+      try {
+        var res = await searchNow(pq, false, state, 18000);
+        var patch = {};
+        for (var kk in res) patch[kk] = res[kk];
+        patch.pendingQuery = null;
+        patch.searching = false;
+        return { state: patch };
+      } catch (e) {
+        return { state: { searching: false, pendingQuery: null, searchStale: false, query: pq, results: [], searchNext: "" }, toast: clip(String((e && e.message) || e), 300) };
+      }
     }
 
     case "moreSearch": {
@@ -894,43 +803,6 @@ export async function screenEvent(ev) {
         var all = (state.results || []).concat(more).slice(0, 48);
         return { state: { results: all, searchNext: d.next != null ? String(d.next) : "", searchPage: page, searchingMore: false } };
       } catch (e) { return fail("No se pudo cargar más", e); }
-    }
-
-    case "moreEpisodes": {
-      return { state: { epShown: (state.epShown || 48) + 48 } };
-    }
-
-    case "openItem":
-    case "detail": {
-      var itemId = arg;
-      if (!itemId) return null;
-      var id = animeId(itemId);
-      try {
-        return { state: await loadDetail(id, ""), route: { push: "detail", params: { id: id } } };
-      } catch (e) { return fail("No se pudo abrir", e); }
-    }
-
-    case "variant": {
-      var vid = animeId(arg);
-      if (!vid) return null;
-      try { return { state: await loadDetail(vid, "") }; }
-      catch (e) { return fail("No se pudo abrir la variante", e); }
-    }
-
-    case "play": {
-      var epRef = arg;
-      if (!epRef) return null;
-      var seriesTitle = state.detailTitle || (state.detail && state.detail.series && state.detail.series.title) || "LegionAnime";
-      var epNumber = 1;
-      var epTitle = "";
-      var eps = (state.detail && state.detail.episodes) || [];
-      for (var i = 0; i < eps.length; i++) {
-        if (eps[i].ref === epRef) { epNumber = eps[i].number || i + 1; epTitle = eps[i].title || ""; break; }
-      }
-      var title = seriesTitle + (epNumber ? " · Ep. " + epNumber : "");
-      if (epTitle) title += " " + epTitle;
-      var episodeId = epRef.indexOf("e:") === 0 ? epRef.slice(2) : epRef;
-      return { go: { play: { ref: "e:" + episodeId, kind: "movie", id: kid("ep-" + episodeId), title: clip(title, 120) } } };
     }
 
     default: return null;
