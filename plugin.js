@@ -10,7 +10,7 @@ function clip(s, n) {
 
 
 
-var URL_BASE = "https://joe-commodity-daisy-sum.trycloudflare.com;
+var URL_BASE = "https://joe-commodity-daisy-sum.trycloudflare.com";
 
 function base() {
   var v = String(URL_BASE || "").trim();
